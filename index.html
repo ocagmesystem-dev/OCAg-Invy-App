@@ -1,0 +1,91 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OCAg Inventory Database</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon192.png"><link rel="apple-touch-icon" href="icon192.png"><meta name="theme-color" content="#176b0c">
+<style>
+:root{color-scheme:light;--bg:#eef2e8;--card:#fff;--ink:#17260f;--mute:#5d6b55;--line:#d5ddcc}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0e1a0a;--card:#182713;--ink:#eef5e9;--mute:#a8b8a0;--line:#314428}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}h2,h3{margin:0 0 4px}
+header{background:#176b0c;color:#fff;border-bottom:5px solid #f4ba00;padding:10px;display:flex;gap:8px;align-items:center}header img{width:44px;height:44px}header div{flex:1}header small{display:block}
+button,input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px}button{cursor:pointer;font-weight:600}button:disabled{opacity:.6}.go{background:#176b0c;color:#fff}
+main{padding:14px;min-width:0}nav button{border:0;border-radius:0;background:none}nav button.on{background:var(--bg);box-shadow:inset 0 0 0 2px #2a9019}
+.staff nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line)}.staff nav button{flex:1;padding:16px}.staff main{padding-bottom:80px}
+.admin{display:grid;grid-template-columns:180px minmax(0,1fr)}.admin header{grid-column:1/-1}.admin nav{display:flex;flex-direction:column;background:var(--card);min-height:90vh}.admin.slim{grid-template-columns:56px minmax(0,1fr)}.slim nav span{display:none}
+@media(max-width:700px){.admin,.admin.slim{display:block}.admin nav{flex-direction:row;min-height:0}}
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}.row{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.tag{background:#f4ba00;color:#17260f;font-weight:600;padding:2px 8px;border-radius:4px}.link{border:0;padding:0;background:none;text-align:left}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.scroll{overflow-x:auto;background:var(--card)}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}.kpis b{display:block;font-size:26px}meter{width:100%}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;width:min(420px,94vw)}label{display:block;margin:8px 0}label>*{display:block;width:100%}label.check{display:flex;gap:8px}.check input{width:auto}fieldset{border:1px solid var(--line)}video,.shot{width:100%;border-radius:8px}
+.start{max-width:320px;margin:auto;padding:30px 20px;text-align:center}.start>img{width:170px}.start input,.start button{width:100%;margin-top:8px}[role=alert]{color:#d9480f}
+</style></head><body><div id="app"></div><dialog id="d"></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const sb=supabase.createClient('https://hdxaceanxtuclcunadtq.supabase.co','sb_publishable_ZAL_imhH5xmm0bqr8URmbA_RyFdZTo2');
+const F=['Main Office','Bagsakan Center','Multispecies Hatchery','City Nursery','City Forest Park'],S=['Issued / In Use','In Storage','For Repair','Condemned / Unserviceable'],K=['Good','Fair','Damaged'],G=['Equipment (₱50k and up)','Semi-Expendable (below ₱50k)','Supplies'];
+const $=s=>document.querySelector(s),esc=t=>String(t??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),uid=()=>crypto.randomUUID(),today=()=>new Date().toLocaleDateString('en-CA'),peso=n=>'₱'+Number(n).toLocaleString('en-PH');
+let admin=false,tab=0,slim=false,rows=[],local={code:'',queue:[],cache:[]},flt={f:'',t:''},msg='',stream,busy=false;
+const idb=new Promise((ok,no)=>{const r=indexedDB.open('ocag',1);r.onupgradeneeded=()=>r.result.createObjectStore('k');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function store(v){const db=await idb;return new Promise((ok,no)=>{const t=db.transaction('k',v?'readwrite':'readonly'),q=v?t.objectStore('k').put(v,'s'):t.objectStore('k').get('s');t.oncomplete=()=>ok(q.result);t.onerror=()=>no(t.error)})}
+const must=r=>{if(r.error)throw r.error;return r.data};
+
+async function load(){try{
+if(admin){rows=must(await sb.from('inv_items').select('*').order('created_at',{ascending:false})).map(x=>({...x.data,id:x.id,p:x.property_no||''}))}
+else if(local.code){local.cache=must(await sb.rpc('inv_pull',{p_code:local.code}));await store(local)}
+msg=''}catch(e){msg='Could not load the latest data: '+e.message}draw()}
+function items(){if(admin)return rows;const m=new Map(local.cache.map(x=>[x.id,x]));for(const q of local.queue)m.set(q.id,{...q.data,p:m.get(q.id)?.p||'',id:q.id,pend:true});return [...m.values()].sort((a,b)=>(b.date||'').localeCompare(a.date||''))}
+const find=id=>items().find(x=>x.id==id);
+async function queue(x,mon){let q=local.queue.find(q=>q.id==x.id);const {id,p,pend,...data}=x;if(!q){q={id,data,mon:[]};local.queue.push(q)}q.data=data;if(mon)q.mon.push(mon);await store(local)}
+async function sync(id){if(busy)return;busy=true;const q=local.queue.find(q=>q.id==id);try{must(await sb.rpc('inv_push',{p_code:local.code,p_id:id,p_data:q.data,p_mon:q.mon}));local.queue=local.queue.filter(a=>a!=q);await store(local);$('#d').close();await load()}catch(e){alert('Not synced. It is still saved on this phone. '+e.message)}busy=false}
+
+function dialog(title,body,save){const d=$('#d');d.innerHTML=`<form><h2>${title}</h2>${body}<p role="alert" id="err"></p><div class="row"><button type="button" onclick="d.close()">Close</button>${save?'<button class="go">Save</button>':''}</div></form>`;d.firstChild.onsubmit=async e=>{e.preventDefault();const b=d.querySelector('button.go'),v=Object.fromEntries(new FormData(e.target));b.disabled=true;try{await save(v);d.close();admin?await load():draw()}catch(x){$('#err').textContent='Not saved: '+x.message;b.disabled=false}};if(!d.open)d.showModal()}
+const stop=()=>{stream?.getTracks().forEach(t=>t.stop());stream=null};$('#d').addEventListener('close',stop);
+const opt=(a,sel)=>a.map(v=>`<option ${v==sel?'selected':''}>${esc(v)}</option>`).join('');
+const inp=(l,n,v,extra='')=>`<label>${l}<input name="${n}" value="${esc(v)}" ${extra}></label>`;
+const issuance=x=>inp('MR / PAR / ICS no.','ref',x.ref)+inp('Date issued','iss',x.iss,'type="date"')+inp('End-user (MR holder)','u',x.u);
+
+function editItem(id){const x=id?find(id):{};dialog(id?'Edit item':'Add Inventory',
+`<label>Department / Location<select name="f">${opt(F,x.f)}</select></label>`+inp('Type (optional)','t',x.t,'list="types"')+`<datalist id="types">${opt([...new Set(items().map(a=>a.t).filter(Boolean))])}</datalist>`+inp('Description','d',x.d,'required pattern=".*[^ ].*"')+inp('No. of unit/s','n',x.n,'type="number" min="1" step="1" required')+'<h3>Specs (optional)</h3>'+inp('Model/Brand','m',x.m)+inp('Serial number','s',x.s)+`<label>Category<select name="g" required><option value="">Choose category</option>${opt(G,x.g)}</select></label>`+inp('Date of acquisition (optional)','a',x.a,'type="date"')+inp('Cost per unit in ₱ (optional)','c',x.c,`type="number" min="0" step="0.01" oninput="if(this.value)this.form.g.value=G[this.value>=50000?0:1]"`)+(admin?inp('Property / asset no.','p',x.p):'')+'<h3>Issuance (optional)</h3>'+issuance(x),
+async v=>{if(admin){const {p,...data}=v,{id:_,p:__,...old}=x;const row={data:{...old,date:x.date||today(),...data},property_no:p.trim()};must(id?await sb.from('inv_items').update(row).eq('id',id):await sb.from('inv_items').insert({id:uid(),...row}))}else await queue({id:uid(),...v,date:today()})})}
+
+function monitor(id){const x=find(id);const photo=admin?'<label>Photo (optional)<input type="file" name="file" accept="image/*"></label>':'<button type="button" class="go" onclick="camera(this)">Take photo</button><video id="vid" autoplay playsinline muted hidden></video><img id="shot" class="shot" alt="Captured item" hidden>';
+dialog('Monitor item',photo+`<label>Status<select name="st">${opt(S,x.st)}</select></label><label>Condition<select name="k">${opt(K,x.k)}</select></label><label>Remarks<textarea name="r" maxlength="1000"></textarea></label>`+(admin?`<label class="check"><input type="checkbox" name="tr" onchange="xf.disabled=xf.hidden=!this.checked">Transfer (optional)</label><fieldset id="xf" disabled hidden>${inp('Name of new end-user','tn','','required pattern=".*[^ ].*"')}<label>Property Transfer Report (PTR), 2 MB max<input type="file" name="ptr" accept="application/pdf,image/*" required></label></fieldset>`:''),
+async v=>{const img=admin?(v.file.size?await shrink(v.file):null):($('#shot').src||null);if(!admin&&!img)throw Error('Take a photo first');
+const data={st:v.st,k:v.k,r:v.r},{id:_,p,pend,...old}=x;
+if(!admin)return queue({...x,...data},{id:uid(),...data,at:new Date().toISOString(),photo:img});
+const next={...old,...data};
+if(v.tr){if(v.ptr.size>2e6)throw Error('PTR file is over 2 MB');const u=v.tn.trim();must(await sb.from('inv_transfers').insert({item_id:id,data:{from:x.u||'',to:u,name:v.ptr.name},ptr:await read(v.ptr)}));next.from=x.u||'';next.u=next.tn=u;next.ptrName=v.ptr.name}
+must(await sb.from('inv_monitoring').insert({item_id:id,data:{...data,at:new Date().toISOString()},photo:img}));must(await sb.from('inv_items').update({data:next}).eq('id',id))})}
+const read=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>no(r.error);r.readAsDataURL(f)});
+function scale(src,w,h){const k=Math.min(1,1000/Math.max(w,h)),c=document.createElement('canvas');c.width=w*k;c.height=h*k;c.getContext('2d').drawImage(src,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.7)}
+async function shrink(f){const i=await createImageBitmap(f);return scale(i,i.width,i.height)}
+async function camera(b){const v=$('#vid'),img=$('#shot');if(stream){if(!v.videoWidth)return;img.src=scale(v,v.videoWidth,v.videoHeight);img.hidden=false;v.hidden=true;stop();b.textContent='Retake photo';return}
+b.disabled=true;try{const m=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});if(!v.isConnected){m.getTracks().forEach(t=>t.stop());return}stream=m;v.srcObject=m;v.hidden=false;img.hidden=true;b.textContent='Capture'}catch(e){$('#err').textContent='Allow camera access to take a photo.'}b.disabled=false}
+
+async function details(id){const x=find(id);const list=[['Property no.',x.p],['Type',x.t],['Description',x.d],['Department / Location',x.f],['Units',x.n],['Model/Brand',x.m],['Serial no.',x.s],['Category',x.g],['Acquired',x.a],['Cost per unit',x.c&&peso(x.c)],['MR/PAR/ICS no.',x.ref],['Date issued',x.iss],['End-user',x.u],['Previous end-user',x.from],['Status',x.st],['Condition',x.k],['Remarks',x.r],['Date added',x.date]];
+dialog('Item details',list.map(([a,b])=>`<div><b>${a}:</b> ${esc(b||'None')}</div>`).join('')+`<p>${admin?`<button type="button" onclick="editItem('${id}')">Edit</button> <button type="button" onclick="delItem('${id}')">Delete</button>`:x.pend?`<button type="button" class="go" onclick="sync('${id}')">Sync</button>`:'Synced'}</p><div id="hist"></div>`);
+let h='';try{if(admin){const m=must(await sb.from('inv_monitoring').select('*').eq('item_id',id).order('created_at',{ascending:false})),t=must(await sb.from('inv_transfers').select('*').eq('item_id',id).order('created_at',{ascending:false}));
+h=t.map((a,i)=>`<p>Transferred ${esc(a.created_at.slice(0,10))}: ${esc(a.data.from||'None')} to ${esc(a.data.to)}${/^data:(application\/pdf|image\/)/.test(a.ptr)?` <a href="${esc(a.ptr)}" download="${esc(a.data.name)}">Download PTR</a>`:''}</p>`).join('')+m.map(a=>`<p>${esc(a.created_at.slice(0,10))}: ${esc(a.data.st)}, ${esc(a.data.k)}. ${esc(a.data.r)}</p>${a.photo?.startsWith('data:image/')?`<img class="shot" src="${esc(a.photo)}" alt="Monitoring photo">`:''}`).join('')}}catch(e){h='Could not load history.'}if($('#hist'))$('#hist').innerHTML=h}
+async function delItem(id){if(!confirm('Delete this item and its history? This cannot be undone.'))return;const r=await sb.from('inv_items').delete().eq('id',id);if(r.error)return alert(r.error.message);$('#d').close();load()}
+
+function download(){const H=['Property No.','Type','Description','Department / Location','Units','Model/Brand','Serial No.','Category','Date Acquired','Cost per Unit','MR/PAR/ICS No.','Date Issued','End-User','Previous End-User','Status','Condition','Remarks','Date Added'],k=['p','t','d','f','n','m','s','g','a','c','ref','iss','u','from','st','k','r','date'];
+const cell=v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+[H,...rows.map(x=>k.map(n=>x[n]))].map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv'}));a.download='OCAg_Inventory_'+today()+'.csv';a.click()}
+function dash(L){const u=a=>a.reduce((t,x)=>t+Number(x.n),0),kpi=(n,l)=>`<div class="item"><b>${n}</b>${l}</div>`,chart=(h,keys,get)=>`<div class="item"><h3>${h}</h3>${keys.map(k=>{const n=u(L.filter(x=>get(x)==k));return `<div>${k}: ${n}<meter max="${u(L)||1}" value="${n}"></meter></div>`}).join('')}</div>`;
+return `<div class="kpis">${kpi(L.length,'Entries')}${kpi(u(L),'Total units')}${kpi(peso(L.reduce((t,x)=>t+(x.c||0)*x.n,0)),'Acquisition value')}${kpi(L.filter(x=>!x.st).length,'Not yet monitored')}${kpi(L.filter(x=>x.st=='For Repair'||x.k=='Damaged').length,'For repair or damaged')}${kpi(L.filter(x=>!x.p).length,'Without property no.')}${kpi(L.filter(x=>!x.c).length,'Without cost')}</div>`+chart('Units by location',F,x=>x.f)+chart('Units by status',[...S,'Not monitored'],x=>x.st||'Not monitored')+chart('Units by condition',[...K,'Not monitored'],x=>x.k||'Not monitored')+chart('Units by category',G,x=>x.g)}
+
+function view(){const L=items(),mon=tab==1;if(tab==2)return dash(L);
+const sel=(k,l,a)=>`<select aria-label="${l}" onchange="flt.${k}=this.value;draw()"><option value="">${l}</option>${opt(a,flt[k])}</select>`;
+const top=mon?sel('f','All locations',F)+sel('t','All types',[...new Set(L.map(x=>x.t).filter(Boolean))]):`<button class="go" onclick="editItem()">Add Inventory</button>${admin?'<button onclick="download()">Download</button>':''}`;
+const list=mon?L.filter(x=>(!flt.f||x.f==flt.f)&&(!flt.t||x.t==flt.t)):L;
+const name=x=>`<button class="link" onclick="details('${x.id}')">${esc(x.d)}</button>`,act=x=>`<button onclick="monitor('${x.id}')">Monitor</button>`,st=x=>esc(x.st||'Not monitored');
+let body=admin?`<div class="scroll"><table><tr><th>Property no.</th><th>Description</th><th>Location</th><th>Units</th><th>${mon?'Status':'Date added'}</th>${mon?'<th></th>':''}</tr>${list.map(x=>`<tr><td>${esc(x.p||'Not assigned')}</td><td>${name(x)}</td><td>${esc(x.f)}</td><td>${esc(x.n)}</td><td>${mon?st(x):esc(x.date)}</td>${mon?`<td>${act(x)} <button onclick="editItem('${x.id}')">Property / issuance</button></td>`:''}</tr>`).join('')}</table></div>`
+:list.map(x=>`<div class="item">${mon?`<span class="tag">${esc(x.p||'Not yet assigned')}</span>`:''}<div class="row"><div>${name(x)}<div>${esc(x.f)}, ${esc(x.n)} unit/s</div></div>${mon?`<div>${st(x)}<br>${act(x)}</div>`:`<button ${x.pend?`class="go" onclick="sync('${x.id}')"`:'disabled'}>${x.pend?'Sync':'Synced'}</button>`}</div></div>`).join('');
+return `<div class="bar">${top}</div>${body}${list.length?'':'<p>No items to show yet.</p>'}`}
+
+function draw(){const a=$('#app');if(!admin&&!local.code){a.className='';a.innerHTML=`<div class="start"><img src="icon192.png" alt=""><h2>OCAg Inventory Database</h2><p>Office of the City Agriculturist<br>LGU Maasin City</p><form onsubmit="enter(event)"><input name="code" placeholder="Office code" aria-label="Office code" required autocomplete="off"><button class="go">Open app</button></form><p role="alert">${esc(msg)}</p><button onclick="loginForm()">Admin login</button></div>`;return}
+a.className=admin?'admin'+(slim?' slim':''):'staff';const tabs=admin?[[2,'▦','Dashboard'],[0,'▤','Inventory'],[1,'✓','Monitoring']]:[[0,'▤','Inventory'],[1,'✓','Monitoring']];
+a.innerHTML=`<header><img src="maasin_seal.png" alt="City of Maasin seal"><img src="ocag_logo.png" alt="OCAg logo"><div><b>${admin?'OCAg Inventory Database':'OCAg Invy App'}</b>${admin?'<small>Office of the City Agriculturist</small><small>LGU Maasin City</small>':''}</div>${admin?'<button onclick="logout()">Log out</button>':''}</header><nav>${admin?'<button aria-label="Collapse navigation" onclick="slim=!slim;draw()">☰</button>':''}${tabs.map(([k,i,n])=>`<button class="${tab==k?'on':''}" aria-label="${n}" onclick="tab=${k};draw();load()">${i} <span>${n}</span></button>`).join('')}</nav><main>${msg?`<p role="alert">${esc(msg)}</p>`:''}${view()}</main>`}
+async function enter(e){e.preventDefault();const code=e.target.code.value.trim();try{local.cache=must(await sb.rpc('inv_pull',{p_code:code}));local.code=code;msg='';await store(local)}catch(x){msg=x.message}draw()}
+function loginForm(){dialog('Admin login',inp('Email','email','','type="email" required')+inp('Password','password','','type="password" required'),async v=>{must(await sb.auth.signInWithPassword(v));if(!must(await sb.rpc('inv_is_admin'))){await sb.auth.signOut();throw Error('This account is not an inventory admin')}admin=true;tab=2})}
+async function logout(){await sb.auth.signOut();admin=false;rows=[];tab=0;draw()}
+(async()=>{try{local=await store()||local}catch(e){msg='This browser cannot save data on the device.'}
+const {data}=await sb.auth.getSession();if(data.session){const r=await sb.rpc('inv_is_admin');if(r.data){admin=true;tab=2}}draw();load();if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js')})();
+</script></body></html>
